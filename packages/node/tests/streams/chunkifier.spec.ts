@@ -117,6 +117,59 @@ describe('chunkifier', () => {
             });
     });
 
+    it('should drop the chunk and keep writing when a sink stream fails', async () => {
+        const { sink: memorySink, getResults } = memoryChunkSink();
+        const failingStream = new Writable({
+            write(chunk, encoding, callback) {
+                callback(new Error('ENOENT'));
+            },
+        });
+
+        let created = 0;
+        const instance = chunkifier({
+            sink: (n) => (created++ === 0 ? failingStream : memorySink(n)),
+            splitter: () => charSplitter('X'),
+        });
+
+        await new Promise<void>((resolve, reject) => {
+            instance.on('finish', resolve).on('error', reject);
+            instance.write('a');
+            setImmediate(() => {
+                instance.write('bXc');
+                instance.write('d');
+                instance.end();
+            });
+        });
+
+        expect(failingStream.destroyed).toBe(true);
+        expect(getResults().map((b) => b.toString('utf-8'))).toEqual(['cd']);
+    });
+
+    it('should keep writing when a sink stream is destroyed with a write in flight', async () => {
+        const { sink: memorySink, getResults } = memoryChunkSink();
+        const stalledStream: Writable = new Writable({
+            write() {
+                process.nextTick(() => stalledStream.destroy(new Error('ENOENT')));
+            },
+        });
+
+        let created = 0;
+        const instance = chunkifier({
+            sink: (n) => (created++ === 0 ? stalledStream : memorySink(n)),
+            splitter: () => charSplitter('X'),
+        });
+
+        await new Promise<void>((resolve, reject) => {
+            instance.on('finish', resolve).on('error', reject);
+            instance.write('a');
+            instance.write('bXc');
+            instance.end();
+        });
+
+        expect(stalledStream.destroyed).toBe(true);
+        expect(getResults().map((b) => b.toString('utf-8'))).toEqual(['c']);
+    });
+
     it('should split data into chunks', async () => {
         const dataStr = randomString().read(5000);
         const data = Readable.from(dataStr);

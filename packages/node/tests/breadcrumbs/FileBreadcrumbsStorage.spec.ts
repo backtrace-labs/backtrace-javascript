@@ -1,6 +1,7 @@
 import { Breadcrumb, BreadcrumbLogLevel, BreadcrumbType, RawBreadcrumb, SessionFiles } from '@backtrace/sdk-core';
 import assert from 'assert';
-import { Readable } from 'stream';
+import { WriteStream } from 'fs';
+import { Readable, Writable } from 'stream';
 import { promisify } from 'util';
 import { FileBreadcrumbsStorage } from '../../src/breadcrumbs/FileBreadcrumbsStorage.js';
 import { mockStreamFileSystem } from '../_mocks/fileSystem.js';
@@ -420,5 +421,60 @@ describe('FileBreadcrumbsStorage', () => {
 
         expect(fallbackAttachment?.name).toEqual(expect.stringMatching(/^bt-breadcrumbs-0/));
         expect(mainAttachment?.name).toEqual(expect.stringMatching(/^bt-breadcrumbs-1/));
+    });
+
+    it('should drop breadcrumbs while the breadcrumb file cannot be opened and resume on the next file', async () => {
+        const fs = mockStreamFileSystem();
+        const session = new SessionFiles(fs, '.', { id: 'sessionId', timestamp: Date.now() });
+
+        let directoryDeleted = false;
+        const createWriteStream = fs.createWriteStream.getMockImplementation();
+        assert(createWriteStream);
+        fs.createWriteStream.mockImplementation((p: string) => {
+            if (!directoryDeleted) {
+                return createWriteStream(p);
+            }
+
+            const stream = new Writable({
+                write(chunk, encoding, callback) {
+                    process.nextTick(() => callback(new Error(`ENOENT: no such file or directory, open '${p}'`)));
+                },
+            }) as WriteStream;
+            stream.path = p;
+            return stream;
+        });
+
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const storage = new FileBreadcrumbsStorage(session, fs, {
+            maximumBreadcrumbs: 4,
+        });
+
+        const add = async (message: string) => {
+            storage.add({ level: BreadcrumbLogLevel.Info, message, type: BreadcrumbType.Manual });
+            await new Promise((resolve) => setImmediate(resolve));
+        };
+
+        await add('a');
+        await add('b');
+
+        directoryDeleted = true;
+        await add('c');
+        await add('d');
+        await add('e');
+        await add('f');
+
+        directoryDeleted = false;
+        await add('g');
+        await add('h');
+
+        const warnings = warnSpy.mock.calls.map(([message]) => message as string);
+        warnSpy.mockRestore();
+        expect(warnings).toEqual([expect.stringContaining('failed to save breadcrumbs')]);
+
+        const mainStream = storage.getAttachments().pop()?.get();
+        assert(mainStream);
+
+        const actualMain = await loadBreadcrumbs(mainStream);
+        expect(actualMain.map((b) => b.message)).toEqual(['g', 'h']);
     });
 });

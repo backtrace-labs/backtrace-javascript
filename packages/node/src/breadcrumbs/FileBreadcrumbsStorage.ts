@@ -11,6 +11,7 @@ import {
     RawBreadcrumb,
     SessionFiles,
     TimeHelper,
+    warnFailure,
 } from '@backtrace/sdk-core';
 import path from 'path';
 import { Readable, Writable } from 'stream';
@@ -33,6 +34,7 @@ export class FileBreadcrumbsStorage implements BreadcrumbsStorage {
 
     private readonly _dest: Writable;
     private readonly _sink: FileChunkSink;
+    private _failureLogged = false;
 
     constructor(
         session: SessionFiles,
@@ -55,6 +57,7 @@ export class FileBreadcrumbsStorage implements BreadcrumbsStorage {
             fs: this._fileSystem,
             file: (n) => session.getFileName(FileBreadcrumbsStorage.getFileName(n)),
         });
+        this._sink.on('create', (file: Writable) => file.on('error', (err) => this.warnSaveFailure(err)));
 
         if (!splitters.length) {
             this._dest = this._sink.getSink()(0);
@@ -120,6 +123,15 @@ export class FileBreadcrumbsStorage implements BreadcrumbsStorage {
 
         this._dest.write(breadcrumbJson + '\n');
         return id;
+    }
+
+    private warnSaveFailure(err: unknown) {
+        if (this._failureLogged) {
+            return;
+        }
+
+        this._failureLogged = true;
+        warnFailure('failed to save breadcrumbs', err);
     }
 
     private static getFileName(index: number) {
