@@ -49,6 +49,7 @@ export function chunkifier({ sink: streamFactory, ...options }: ChunkifierOption
 
         // We need to forward the 'drain' event, in case the sink stream resumes writing.
         const disposeEvents = forwardEvents(stream, writable, 'drain');
+        stream.on('error', ignoreSinkError);
 
         return { stream, disposeEvents, isEmptyChunk: true };
     }
@@ -61,7 +62,7 @@ export function chunkifier({ sink: streamFactory, ...options }: ChunkifierOption
         write(data: Buffer, encoding, callback) {
             // If data is empty from the start, forward the write directly to current stream
             if (!data.length) {
-                return (context ??= createStreamContext()).stream.write(data, encoding, callback);
+                return writeOrDrop((context ??= createStreamContext()).stream, data, encoding, callback);
             }
 
             while (data) {
@@ -77,7 +78,7 @@ export function chunkifier({ sink: streamFactory, ...options }: ChunkifierOption
                         current.isEmptyChunk = false;
                     }
 
-                    return current.stream.write(currentChunk, encoding, callback);
+                    return writeOrDrop(current.stream, currentChunk, encoding, callback);
                 }
 
                 data = nextChunk;
@@ -100,6 +101,27 @@ export function chunkifier({ sink: streamFactory, ...options }: ChunkifierOption
         },
     });
     return writable;
+}
+
+const ignoreSinkError = () => undefined;
+
+function writeOrDrop(stream: Writable, chunk: Buffer, encoding: BufferEncoding, callback: () => void) {
+    let released = false;
+    const release = () => {
+        if (released) {
+            return;
+        }
+
+        released = true;
+        stream.off('error', release);
+        stream.off('close', release);
+        callback();
+    };
+
+    // A destroyed stream never calls back the write in flight.
+    stream.on('error', release);
+    stream.on('close', release);
+    return stream.write(chunk, encoding, release);
 }
 
 function forwardEvents<E extends EventEmitter>(from: E, to: E, ...events: string[]) {
