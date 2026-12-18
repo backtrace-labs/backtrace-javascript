@@ -1,6 +1,6 @@
 {
     "name": "@backtrace/node",
-    "version": "0.8.4",
+    "version": "0.8.5",
     "description": "Backtrace-JavaScript Node.JS integration",
     "main": "lib/bundle.cjs",
     "module": "lib/bundle.mjs",

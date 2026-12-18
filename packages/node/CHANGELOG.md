@@ -1,3 +1,7 @@
+# Version 0.8.5
+
+-   a failure to save breadcrumbs no longer crashes the app (for example after the database folder is deleted while the app runs)
+
 # Version 0.8.4
 
 -   update `@backtrace/sdk-core` to `0.8.4`
